@@ -1,12 +1,20 @@
 import io
+import threading
 import pandas as pd
 import streamlit as st
 
 st.set_page_config(page_title="班級飲料團購統計 App", page_icon="🧋", layout="wide")
 
-# 初始化訂單資料（存在 session_state 中）
-if "orders" not in st.session_state:
-    st.session_state.orders = []
+
+@st.cache_resource
+def get_shared_store():
+    return {
+        "lock": threading.Lock(),
+        "orders": [],
+    }
+
+
+store = get_shared_store()
 
 # 預設飲料菜單與價格（可依班級需求自行調整）
 MENU = {
@@ -62,27 +70,31 @@ with col_form:
                 st.error("請輸入飲料名稱！")
             else:
                 subtotal = int(price) * int(qty)
-                st.session_state.orders.append(
-                    {
-                        "姓名": name.strip(),
-                        "飲料": final_drink,
-                        "甜度": sweetness,
-                        "冰塊": ice,
-                        "單價": int(price),
-                        "杯數": int(qty),
-                        "小計": subtotal,
-                        "備註": note.strip(),
-                    }
-                )
+                with store["lock"]:
+                    store["orders"].append(
+                        {
+                            "姓名": name.strip(),
+                            "飲料": final_drink,
+                            "甜度": sweetness,
+                            "冰塊": ice,
+                            "單價": int(price),
+                            "杯數": int(qty),
+                            "小計": subtotal,
+                            "備註": note.strip(),
+                        }
+                    )
                 st.success(f"已登記：{name.strip()} — {final_drink} x{qty}（${subtotal}）")
+
+with store["lock"]:
+    current_orders = list(store["orders"])
 
 with col_stats:
     st.subheader("📊 團購統計總覽")
 
-    if not st.session_state.orders:
+    if not current_orders:
         st.info("目前尚未有訂單，請在左側表單新增第一筆飲料訂單。")
     else:
-        df = pd.DataFrame(st.session_state.orders)
+        df = pd.DataFrame(current_orders)
 
         total_cups = int(df["杯數"].sum())
         total_amount = int(df["小計"].sum())
@@ -111,8 +123,8 @@ with col_stats:
 st.divider()
 st.subheader("📋 所有訂單明細")
 
-if st.session_state.orders:
-    df = pd.DataFrame(st.session_state.orders)
+if current_orders:
+    df = pd.DataFrame(current_orders)
     st.dataframe(df, use_container_width=True)
 
     # 下載 CSV
@@ -130,19 +142,24 @@ if st.session_state.orders:
     with col_del1:
         del_index = st.selectbox(
             "選擇要刪除的訂單編號（從 0 開始）",
-            options=list(range(len(st.session_state.orders))),
-            format_func=lambda i: f"#{i} - {st.session_state.orders[i]['姓名']}：{st.session_state.orders[i]['飲料']} x{st.session_state.orders[i]['杯數']}",
+            options=list(range(len(current_orders))),
+            format_func=lambda i: f"#{i} - {current_orders[i]['姓名']}：{current_orders[i]['飲料']} x{current_orders[i]['杯數']}",
         )
         if st.button("🗑️ 刪除選定訂單"):
-            st.session_state.orders.pop(del_index)
+            with store["lock"]:
+                if 0 <= del_index < len(store["orders"]):
+                    store["orders"].pop(del_index)
             st.rerun()
 
     with col_del2:
         if st.button("⚠️ 清空所有訂單"):
-            st.session_state.orders = []
+            with store["lock"]:
+                store["orders"].clear()
             st.rerun()
 else:
     st.write("尚無訂單明細。")
+
+
 
 
 
